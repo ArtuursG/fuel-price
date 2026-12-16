@@ -152,6 +152,21 @@ def run_fuel_source(
             parser_version=source.parser_version,
         )
         return report, valid_prices
+    except httpx.TransportError as exc:
+        # A source that cannot be reached (connect timeout, DNS, reset) is an
+        # error for that source alone. Raising here used to abort `run --all`,
+        # so every source after it went uncollected and this failure never
+        # reached scrape_runs.
+        return (
+            RunReport(
+                source_id=source.source_id,
+                started_at=started_at,
+                finished_at=_now(),
+                status="error",
+                error=f"{type(exc).__name__}: {exc}",
+            ),
+            [],
+        )
     finally:
         if own_client:
             client.close()

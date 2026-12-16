@@ -72,3 +72,18 @@ def test_check_fuel_source_ok():
 
     assert report.status == "ok"
     assert report.http_status == 200
+
+
+def test_run_fuel_source_reports_connect_timeout_instead_of_raising():
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/robots.txt":
+            return httpx.Response(200, text="User-agent: *\nDisallow:\n")
+        raise httpx.ConnectTimeout("timed out", request=request)
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    report, prices = run_fuel_source(_fake_source(), client)
+
+    assert report.status == "error"
+    assert report.http_status is None
+    assert "ConnectTimeout" in (report.error or "")
+    assert prices == []
