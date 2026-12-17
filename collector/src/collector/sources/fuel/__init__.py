@@ -5,7 +5,7 @@ registry so they're testable in isolation (see tests/test_sources_*.py).
 
 from collector.core.registry import register
 from collector.core.runner import FuelSource
-from collector.sources.fuel import circlek, kool, straujupite, viada, virsi
+from collector.sources.fuel import circlek, straujupite, viada, virsi
 
 register(
     FuelSource(
@@ -47,14 +47,7 @@ register(
     )
 )
 
-register(
-    FuelSource(
-        source_id=kool.SOURCE_ID,
-        network_id=kool.NETWORK_ID,
-        url=kool.URL,
-        parser=kool.parse,
-        parser_version="kool@1",
-        # The prices are in a second document the page points to -- see kool.py.
-        follow=kool.find_snippet_url,
-    )
-)
+# kool-fuel-web is not registered: since 2026-12-16 www.kool.lv/degviela/
+# answers 404 and the KOOL site no longer shows fuel prices anywhere, so its
+# source row says unpublished (db/migrations/0013_kool_unpublished.sql).
+# kool.py and its tests stay, in case KOOL starts publishing them again.
