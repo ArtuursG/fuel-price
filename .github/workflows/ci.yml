@@ -3,7 +3,7 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, DEV-fuel-price]
 
 jobs:
   python:
@@ -35,6 +35,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm -r run typecheck
       - run: pnpm -r run test
+      - run: pnpm --filter web run build
       # Ubuntu runners don't hit the workerd/Application-Control issue that
       # blocks this locally on Windows (docs/DECISIONS.md ADR-008) -- CI is
       # where local D1 migrations actually get verified for now.
