@@ -2,6 +2,7 @@
 import { env } from "cloudflare:workers";
 import Layout from "../layouts/Layout.astro";
 import PriceCard from "../components/PriceCard.astro";
+import MyPrices from "../components/MyPrices.astro";
 import PriceTable from "../components/PriceTable.astro";
 import { formatCheckedAt } from "../lib/checked-at";
 import { cheapest, getLastUpdated, getLatestFuelPrices, getPriceHistory, historyKey } from "../lib/prices";
@@ -37,7 +38,7 @@ const datasetJsonLd = {
 	{products.length === 0 ? (
 		<section class="empty-state">
 			<h1>Degvielas cenas šodien</h1>
-			<p>Vēl nav datu - kolektors avotus vēl nav nolasījis. Pārbaudi vēlāk.</p>
+			<p>Nav aktuālu cenu. <a href="/avoti/">Skatīt pēdējās pārbaudes</a>.</p>
 		</section>
 	) : (
 		<>
@@ -63,6 +64,7 @@ const datasetJsonLd = {
 				</div>
 			</section>
 
+			<MyPrices products={mainProducts} />
 			<section aria-labelledby="all-networks-heading">
 				<h2 id="all-networks-heading">Salīdzinājums pa tīkliem</h2>
 				<PriceTable products={mainProducts} legend />

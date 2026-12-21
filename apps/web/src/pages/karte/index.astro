@@ -19,7 +19,11 @@ const fuel: MapStation[] = fuelData.stations
   .filter((station) => validCoordinates(station.lat, station.lon))
   .map((station) => ({...station, network: canonicalNetwork(station.network), kind: "fuel", updatedAt: fuelData.fetchedAt, tariffs: []}));
 let fuelWithPrices = fuel;
-try { fuelWithPrices = attachFuelPrices(fuel, await getLatestFuelPrices(env.DB)); }
+let quotes: import("../../lib/prices").ProductRow[] = [];
+try {
+  quotes = await getLatestFuelPrices(env.DB);
+  fuelWithPrices = attachFuelPrices(fuel, quotes);
+}
 catch (error) { console.error("DUS cenas nav pieejamas", error); }
 const stations = [...ev, ...fuelWithPrices];
 const networks = [...new Set(stations.map((station) => station.network))].sort((a,b) => a.localeCompare(b,"lv"));
@@ -33,7 +37,7 @@ try {
   // DSL_AGRO is NOT road-legal (see lib/prices.ts), and AdBlue is not a fuel
   // you drive on - neither may end up in the highlight dropdown.
   const HIGHLIGHT_PRODUCTS = new Set(["P95", "P98", "DSL", "DSL_PLUS", "HVO", "E85", "LPG", "CNG"]);
-  const rows = (await getLatestFuelPrices(env.DB)).filter((row) => HIGHLIGHT_PRODUCTS.has(row.product));
+  const rows = quotes.filter((row) => HIGHLIGHT_PRODUCTS.has(row.product));
   const marks = markCheapestStations(stations, rows, canonicalNetwork);
   cheapestFor = marks.byStation;
   cheapestHighlights = marks.highlights;
@@ -50,7 +54,7 @@ const cheapestProducts = [...cheapestHighlights]
 const highlightNotes = Object.fromEntries(cheapestHighlights.map((h) => [h.product, {
   text: `${h.networkName} ${formatPrice(h.priceMilli)} EUR/l - ${h.stationCount === 1 ? "1 stacija" : `${h.stationCount} stacijas`}`,
   caveat: h.isAbsoluteCheapest ? null
-    : `Zemākā cena ir ${h.cheaperNetworkName} ${formatPrice(h.cheaperPriceMilli ?? 0)} EUR/l, bet avots nenorāda ielu, tāpēc to kartē novietot nevar.`,
+    : `Zemākā cena ir ${h.cheaperNetworkName} ${formatPrice(h.cheaperPriceMilli ?? 0)} EUR/l, bet nav droši zināma konkrēta stacija.`,
 }]));
 // Fuel filter options (only those OSM stations tend to list).
 const FILTER_PRODUCTS = ["P95", "P98", "DSL", "LPG", "CNG", "E85"];
@@ -74,6 +78,7 @@ const osmDate = new Date(fuelData.fetchedAt).toLocaleDateString("lv-LV", {timeZo
     <label class="field map-filters__search">Meklēt vietu vai adresi<input id="station-search" type="search" placeholder="Piemēram, Rīga vai Brīvības" autocomplete="off" /></label>
     <button type="button" id="filters-toggle" class="button map-filters__toggle" aria-expanded="true" aria-controls="filter-fields" hidden>Filtri <span id="filters-count" class="filters-count" hidden></span></button>
     <div id="filter-fields" class="map-filters__fields">
+      <label class="field">Izlase<select id="station-favourites"><option value="">Visas stacijas</option><option value="station">Manas stacijas</option><option value="network">Mani tīkli</option></select></label>
       <label class="field">Stacijas veids<select id="station-kind"><option value="">Visas stacijas</option><option value="fuel">Degviela</option><option value="ev">EV uzlāde</option></select></label>
       <label class="field">Tīkls<select id="station-network"><option value="">Visi tīkli</option>{networks.map((network) => <option value={network}>{network}</option>)}</select></label>
       <label class="field" id="fuel-filter">Degviela<select id="station-product"><option value="">Visi / nav norādīts</option>{FILTER_PRODUCTS.map((code) => <option value={code}>{PRODUCT_LABELS[code]}</option>)}</select></label>

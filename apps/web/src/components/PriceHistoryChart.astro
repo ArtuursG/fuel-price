@@ -1,5 +1,5 @@
 ---
-// A 30-day line chart for one product, all networks on one scale.
+// A line chart for one product, all networks on one scale.
 // The server draws the lines as SVG; the client script only adds the popup
 // with the selected day's prices - without JS the chart and table are complete.
 //
@@ -80,10 +80,10 @@ const clientData = {
 						))}
 					</svg>
 					{summary.map((s) =>
-						s.lastMilli !== null && s.lastIndex >= 0 ? (
+						s.lastIndex >= 0 ? (
 							<span
 								class="chart__dot"
-								style={`left: ${xPct(s.lastIndex)}; bottom: ${pct(s.lastMilli)}; ${seriesStyle(s.color)}`}
+								style={`left: ${xPct(s.lastIndex)}; bottom: ${pct(s.points[s.lastIndex]!)}; ${seriesStyle(s.color)}`}
 							/>
 						) : null,
 					)}

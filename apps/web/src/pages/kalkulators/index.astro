@@ -18,6 +18,7 @@ const calcData = {
 		label: row.label,
 		fullLabel: PRODUCT_FULL_LABELS[row.product] ?? row.label,
 		priceMilli: cheapest(row).priceMilli,
+		offers: row.prices.map(({networkId, networkName, priceMilli}) => ({networkId, networkName, priceMilli})),
 	})),
 	ev: evSummary
 		.filter((t) => t.minEnergyMilliPerKwh !== null || t.minTimeMilliPerMin !== null)
@@ -45,7 +46,7 @@ const hasData = calcData.fuel.length > 0 || calcData.ev.length > 0;
 	) : (
 		<>
 			<p class="intro">
-				Rēķina pēc pašreizējām lētākajām zināmajām cenām. Rezultāti mainās uzreiz, kad maini ievadi - nekas
+				Izmanto zemākās zināmās cenas ar <a href="/#manas-cenas">tavām karšu atlaidēm</a> visos tīklos. Rezultāti mainās uzreiz, kad maini ievadi - nekas
 				netiek sūtīts uz serveri. Auto datus (patēriņu, tvertni, degvielu) šis pārlūks atceras arī nākamajā
 				reizē.
 			</p>
@@ -138,7 +139,7 @@ const hasData = calcData.fuel.length > 0 || calcData.ev.length > 0;
 				</section>
 			</div>
 
-			<script type="application/json" id="calc-data" set:html={JSON.stringify(calcData)} />
+			<script type="application/json" id="calc-data" set:html={JSON.stringify(calcData).replace(/</g, "\\u003c")} />
 			<script>
 				import {
 					co2KgForLiters,
@@ -154,10 +155,11 @@ const hasData = calcData.fuel.length > 0 || calcData.ev.length > 0;
 					type CostRow,
 				} from "../../lib/calculator";
 				import { formatMoney, formatPrice } from "../../lib/prices";
+				import { readPreferences, effectivePrice, type Offer } from "../../lib/preferences";
 				import { rememberFields } from "../../scripts/remember-fields";
 
 				interface CalcData {
-					fuel: { product: string; label: string; fullLabel: string; priceMilli: number }[];
+					fuel: { product: string; label: string; fullLabel: string; priceMilli: number; offers: Offer[] }[];
 					ev: {
 						networkName: string;
 						connector: string | null;
@@ -170,6 +172,10 @@ const hasData = calcData.fuel.length > 0 || calcData.ev.length > 0;
 
 				const dataEl = document.getElementById("calc-data");
 				const data: CalcData = JSON.parse(dataEl?.textContent ?? "{}");
+				const preferences = readPreferences();
+				for (const f of data.fuel) {
+					f.priceMilli = Math.min(...f.offers.map(o => effectivePrice(o, f.product, preferences)));
+				}
 				// Before the first render, so it already uses the remembered car.
 				rememberFields();
 

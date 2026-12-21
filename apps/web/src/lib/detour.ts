@@ -5,9 +5,7 @@
 //
 // Formula: net saving = (P_near - P_cheap) x L - d x c/100 x P_cheap
 // P_near/P_cheap in milli-EUR/l, L litres, d extra round-trip distance (km),
-// c consumption (l/100km). For now the distance is the straight-line distance
-// x 1.3 (a routing approximation) - a routing API is deliberately not used,
-// see the research note ("add an API only if its terms/costs allow it").
+// c consumption (l/100km). Estimated distances are used until a user requests routing.
 
 export interface StationLocation {
 	lat: number;
@@ -134,4 +132,29 @@ export function buildCityOrigins(stations: AddressedStation[], minStations = 2):
 		});
 	}
 	return cities.sort((a, b) => a.name.localeCompare(b.name, "lv"));
+}
+
+export function roadTrips(data: unknown, count: number): number[] {
+	const response = data as {code?: string; distances?: unknown[][]; sources?: {distance:number}[]};
+	if (response?.code !== "Ok" || response.distances?.length !== count + 1 ||
+		response.sources?.length !== count + 1 ||
+		response.sources.some(p => !Number.isFinite(p.distance) || p.distance > 500)) {
+		throw new Error("Missing route or too far from a road");
+	}
+	const distances = response.distances;
+	return Array.from({length: count}, (_, i) => {
+		const out = distances[0]?.[i+1];
+		const back = distances[i+1]?.[0];
+		if (typeof out !== "number" || typeof back !== "number" ||
+			!Number.isFinite(out+back) || out < 0 || back < 0) throw new Error("Route unavailable");
+		return (out + back) / 1000;
+	});
+}
+
+export async function fetchRoadTrips(origin: StationLocation, destinations: StationLocation[]) {
+	const points = [origin, ...destinations].map(p => `${p.lon.toFixed(5)},${p.lat.toFixed(5)}`);
+	const response = await fetch(`https://router.project-osrm.org/table/v1/driving/${points.join(";")}?annotations=distance`,
+		{signal: AbortSignal.timeout(10000), credentials:"omit", referrerPolicy:"no-referrer"});
+	if (!response.ok) throw new Error("Route unavailable");
+	return roadTrips(await response.json(), destinations.length);
 }

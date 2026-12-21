@@ -174,9 +174,10 @@ const QUERY = `
 	       s.source_type, s.url AS source_url
 	FROM ranked r
 	JOIN networks n ON n.id = r.network_id
-	LEFT JOIN scrape_runs sr ON sr.id = r.run_id
-	LEFT JOIN sources s ON s.id = sr.source_id
-	WHERE r.rn = 1
+	JOIN scrape_runs sr ON sr.id = r.run_id
+	JOIN current_source_runs s ON s.source_id = sr.source_id
+	WHERE r.rn = 1 AND (r.confirmed_run_id = s.run_id OR
+		(r.confirmed_run_id IS NULL AND julianday(COALESCE(r.confirmed_at, r.observed_at)) >= julianday(s.started_at)))
 	ORDER BY r.product, r.price_milli
 `;
 
@@ -258,7 +259,7 @@ export async function getLastUpdated(db: D1Database): Promise<string | null> {
 			`SELECT MAX(r.started_at) AS last
 			 FROM scrape_runs r
 			 JOIN sources s ON s.id = r.source_id
-			 WHERE s.kind = 'fuel' AND r.status IN ('ok', 'not_modified')`,
+			 WHERE s.kind = 'fuel' AND s.status = 'active' AND r.status IN ('ok', 'partial') AND r.items > 0`,
 		)
 		.first<{ last: string | null }>();
 	return row?.last ?? null;

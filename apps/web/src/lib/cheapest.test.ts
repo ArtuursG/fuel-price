@@ -89,16 +89,16 @@ describe("markCheapestStations", () => {
 		});
 	});
 
-	it("tīkla mēroga cenai izceļ visas tīkla stacijas", () => {
+	it("tīkla cenai vajag apstiprinātu produkta pieejamību", () => {
 		const networkWide: ProductRow[] = [
 			{ product: "LPG", label: "LPG", prices: [price({ scope: "network", networkId: "virsi", networkName: "Virši", priceMilli: 905 })] },
 		];
 		const marks = markCheapestStations(
-			[station("a", "Virši", "Kaut kur 1"), station("b", "Virši-A", "Citur 2"), station("c", "Viada", "Trešā 3")],
+			[{...station("a", "Virši", "Kaut kur 1"), products:["LPG"]}, station("b", "Virši-A", "Citur 2"), station("c", "Viada", "Trešā 3")],
 			networkWide,
 			canonical,
 		);
-		expect([...marks.byStation.keys()].sort()).toEqual(["a", "b"]);
+		expect([...marks.byStation.keys()].sort()).toEqual(["a"]);
 	});
 
 	it("sadala Viada nosaukums-adrese pārus un izceļ abus", () => {
@@ -132,4 +132,10 @@ describe("normalizeAddress", () => {
 	it("noņem pasta indeksu un pieturzīmes", () => {
 		expect(normalizeAddress("Brīvības gatve 297, Rīga, LV-1006")).toBe("brīvības gatve 297 rīga");
 	});
+});
+
+it("never matches shared city or street alone", () => {
+	expect(addressMatches("Dzirciema iela 40, Rīga","Kalnciema iela 40, Rīga")).toBe(false);
+	expect(addressMatches("Brīvības iela 40, Rīga","Brīvības iela 40, Liepāja")).toBe(false);
+	expect(addressMatches("Brīvības iela 40","Brīvības iela 40, Liepāja")).toBe(false);
 });

@@ -152,3 +152,46 @@ cd apps/ingest && pnpm exec wrangler deploy
 ```
 
 Pushing to the default branch also deploys through the `Deploy` workflow.
+
+## Current prices and trips
+
+Current prices require an active source, a nonempty import within that
+source's `freshness_hours` and a quote present in the last such import.
+An unchanged value keeps its original observation date. Confirmations update
+the associated addresses and tariffs. History stops at the last confirmation.
+Apply migration `0014_current_quotes.sql` before deploying either Worker.
+After the first deployment run **Collect** with scope **all** on main to
+populate station membership and refresh unchanged EV tariffs. Old records
+are intentionally excluded until the source confirms them.
+
+The nearby search uses the station address, including town and house number.
+A network-wide offer requires an explicit network price and product availability.
+The radius is straight-line distance. The default trip uses a 1.3 road factor
+per direction. Only the route button sends origin and destination coordinates
+to the public OSRM demo server. This is a best-effort service for light use.
+For higher traffic use a dedicated routing instance. Travel costs use the
+selected consumption and the price at each destination.
+
+Discounts, targets and favourite stations and networks stay in localStorage.
+Price alerts use the Notifications API when permission is granted, otherwise
+the result is available on screen. Checks run on the visible home page only.
+No account, push subscription or background location tracking is used.
+
+## Operations
+
+The ingest Worker cron runs at minutes 07 and 37 UTC. It needs a fine-grained
+GitHub token restricted to this repository with **Actions** read and write.
+Set it as `GITHUB_DISPATCH_TOKEN` with `pnpm exec wrangler secret put
+GITHUB_DISPATCH_TOKEN` from `apps/ingest`. Check the scheduled invocation
+logs for dispatch errors and GitHub Actions for `workflow_dispatch` runs.
+The 04:07 UTC dispatch includes the daily EV and EU sources. The GitHub
+schedule is a fallback and can be delayed. The source page flags fuel
+feeds that have not returned data for an hour.
+
+The station file is a separate OpenStreetMap ODbL dataset. Run
+`python collector/scripts/update_fuel_map.py` to refresh via Overpass.
+For the Geofabrik fallback install `osmium==4.4.0`, download the
+[Latvia extract](https://download.geofabrik.de/europe/latvia.html) and pass
+`--pbf latvia-latest.osm.pbf`. Incomplete or regressing datasets leave
+the last valid file intact. The weekly deploy refreshes the map before
+building the site, with an Actions cache for subsequent builds.

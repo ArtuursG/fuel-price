@@ -3,22 +3,33 @@ import { env } from "cloudflare:workers";
 import Layout from "../../layouts/Layout.astro";
 import PriceHistoryChart from "../../components/PriceHistoryChart.astro";
 import { buildDailySeries, dayKeys, getProductHistory } from "../../lib/history";
-import { PRODUCT_FULL_LABELS } from "../../lib/prices";
+import { PRODUCT_FULL_LABELS, formatPrice } from "../../lib/prices";
 
-const DAYS = 30;
+const periods = [7, 30, 90, 365];
+const requested = Number(Astro.url.searchParams.get("days"));
+const DAYS = periods.includes(requested) ? requested : 30;
 // Only the products where comparing networks is worthwhile. DSL_AGRO is not
 // road-legal (see lib/prices.ts), so it is not here.
 const CHART_PRODUCTS = ["P95", "P98", "DSL", "DSL_PLUS", "LPG"];
 
-const days = dayKeys(DAYS, new Date());
+const windowDays = dayKeys(Math.max(8, DAYS), new Date());
+const days = windowDays.slice(-DAYS);
 
 const charts = await Promise.all(
 	CHART_PRODUCTS.map(async (product) => {
 		const rows = await getProductHistory(env.DB, product);
+		const series = buildDailySeries(rows, days);
+		const weekly = buildDailySeries(rows, windowDays.slice(-8));
+		const trends = series.map(s => {
+			const week = weekly.find(w => w.networkId === s.networkId);
+			const delta = week?.firstMilli != null && week.lastMilli != null ? week.lastMilli - week.firstMilli : null;
+			const min = Math.min(...s.points.filter((p): p is number => p !== null));
+			return { name: s.networkName, min, date: days[s.points.indexOf(min)], delta };
+		});
 		return {
 			product,
 			label: PRODUCT_FULL_LABELS[product] ?? product,
-			series: buildDailySeries(rows, days),
+			series, trends,
 		};
 	}),
 );
@@ -26,8 +37,11 @@ const charts = await Promise.all(
 const withData = charts.filter((c) => c.series.length > 0);
 ---
 
-<Layout title="Cenu vēsture - degvielas cenas" description="Kā degvielas cenas Latvijas tīklos mainījušās pēdējās 30 dienās.">
+<Layout title="Cenu vēsture - degvielas cenas" description="Kā degvielas cenas Latvijas tīklos mainījušās izvēlētajā periodā.">
 	<h1>Cenu vēsture</h1>
+	<nav class="periods" aria-label="Periods">
+		{periods.map(n => <a href={`?days=${n}`} aria-current={DAYS === n ? "page" : undefined}>{n} dienas</a>)}
+	</nav>
 
 	<p class="intro">
 		Kā katra tīkla cena mainījusies pēdējās {DAYS} dienās. Novieto kursoru uz grafika vai pieskaries tam, lai
@@ -53,6 +67,17 @@ const withData = charts.filter((c) => c.series.length > 0);
 				<section class="chart-section" data-product={chart.product}>
 					<h2>{chart.label}</h2>
 					<PriceHistoryChart series={chart.series} days={days} />
+					<div class="table-wrap">
+						<table>
+							<thead><tr><th>Tīkls</th><th>Pret cenu pirms 7 dienām</th><th>Perioda minimums</th><th>Datums</th></tr></thead>
+							<tbody>{chart.trends.map(t => <tr>
+								<th scope="row">{t.name}</th>
+								<td class="num">{t.delta === null ? "—" : `${t.delta > 0 ? "+" : ""}${formatPrice(t.delta)} €`}</td>
+								<td class="num">{formatPrice(t.min)} €</td>
+								<td>{t.date.split("-").reverse().join(".")}</td>
+							</tr>)}</tbody>
+						</table>
+					</div>
 				</section>
 			))}
 		</>
@@ -88,12 +113,14 @@ const withData = charts.filter((c) => c.series.length > 0);
 	</script>
 
 	<p class="note">
-		Cena tiek saglabāta tikai tad, kad tā mainās, tāpēc dienās bez izmaiņām grafikā turpinās iepriekšējā
-		cena - tā tajās dienās arī bija spēkā. Pirms pirmā novērojuma līnija nesākas.
+		Izmantojam dienas pēdējo novēroto cenu pēc Latvijas laika. Līnija turpinās līdz pēdējam cenas apstiprinājumam. Svītra tabulā nozīmē, ka salīdzinājumam trūkst datu.
 	</p>
 </Layout>
 
 <style>
+	.periods { display:flex; gap:.4rem; flex-wrap:wrap; margin:1rem 0; }
+	.periods a { padding:.45rem .65rem; border:1px solid var(--color-border); border-radius:.4rem; }
+	.periods [aria-current] { background:var(--color-ink); color:var(--color-surface); }
 	.notice {
 		max-width: 48rem;
 		padding: 0.75rem 0.9rem;

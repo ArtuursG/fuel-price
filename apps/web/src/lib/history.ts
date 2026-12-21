@@ -1,18 +1,11 @@
-// 30-day price history.
-//
-// ADR-004: a row is written to fuel_prices ONLY when the price changes. That
-// means a day without a change has no data at all - but a price was in force
-// that day, simply the same one as before. So the daily series is filled
-// forward from the last observation here; without that the chart would show
-// gaps where the price was in fact stable.
-//
-// Before the first observation there is no value - it stays null rather than
-// an invented number.
+import { calendarDate } from "./prices";
 
+// Changes are stored once. A price can be carried only until its last confirmation.
 export interface HistoryRow {
 	networkId: string;
 	networkName: string;
 	localDate: string;
+	confirmedDate?: string;
 	priceMilli: number;
 }
 
@@ -26,8 +19,9 @@ export interface NetworkSeries {
 
 export function dayKeys(days: number, today: Date): string[] {
 	const keys: string[] = [];
+	const end = Date.parse(calendarDate(today)!);
 	for (let i = days - 1; i >= 0; i -= 1) {
-		const d = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() - i));
+		const d = new Date(end - i * 86400000);
 		keys.push(d.toISOString().slice(0, 10));
 	}
 	return keys;
@@ -53,15 +47,17 @@ export function buildDailySeries(rows: HistoryRow[], days: string[]): NetworkSer
 				current = sorted[cursor].priceMilli;
 				cursor += 1;
 			}
-			points.push(current);
+			const end = sorted[cursor - 1]?.confirmedDate;
+			points.push(end && end < day ? null : current);
 		}
 		const known = points.filter((p): p is number => p !== null);
+		if (!known.length) continue;
 		series.push({
 			networkId,
 			networkName: sorted[0].networkName,
 			points,
-			firstMilli: known.length > 0 ? known[0] : null,
-			lastMilli: known.length > 0 ? known[known.length - 1] : null,
+			firstMilli: points[0] ?? null,
+			lastMilli: points.at(-1) ?? null,
 		});
 	}
 
@@ -105,7 +101,7 @@ export function chartDomain(series: NetworkSeries[], maxTicks = 5): ChartDomain 
 /** X axis ticks every week, counting back from today. */
 export function weekTicks(days: string[]): { index: number; day: string }[] {
 	const ticks: { index: number; day: string }[] = [];
-	for (let i = days.length - 1; i >= 0; i -= 7) ticks.unshift({ index: i, day: days[i] });
+	for (let i = days.length - 1; i >= 0; i -= days.length <= 7 ? 2 : 7 * Math.ceil(days.length / 35)) ticks.unshift({ index: i, day: days[i] });
 	return ticks;
 }
 
@@ -196,18 +192,16 @@ interface HistoryQueryRow {
 	network_id: string;
 	network_name: string;
 	local_date: string;
+	last_seen: string;
 	price_milli: number;
 }
 
-// Rows from before the window are included too: the last price before the
-// 30 days is the one in force on the window's first day.
 const PRODUCT_HISTORY_QUERY = `
-	SELECT f.network_id, n.name AS network_name, f.local_date, f.price_milli
+	SELECT f.network_id, n.name AS network_name, f.local_date, f.price_milli, COALESCE(f.confirmed_at, f.observed_at) AS last_seen
 	FROM fuel_prices f
 	JOIN networks n ON n.id = f.network_id
-	WHERE f.product = ?1 AND f.scope != 'station'
+	WHERE f.product = ?1 AND f.scope != 'station' AND COALESCE(f.confirmed_at, f.observed_at) >= date('now', '-366 days')
 	ORDER BY f.local_date ASC, f.observed_at ASC
-	LIMIT 5000
 `;
 
 export async function getProductHistory(db: D1Database, product: string): Promise<HistoryRow[]> {
@@ -216,6 +210,7 @@ export async function getProductHistory(db: D1Database, product: string): Promis
 		networkId: r.network_id,
 		networkName: r.network_name,
 		localDate: r.local_date,
+		confirmedDate: calendarDate(r.last_seen) ?? r.local_date,
 		priceMilli: r.price_milli,
 	}));
 }

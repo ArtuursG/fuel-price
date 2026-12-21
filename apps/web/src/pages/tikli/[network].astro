@@ -119,7 +119,7 @@ const sourcesForNetwork = network ? allSources.filter((s) => s.networkId === net
 											{t.minEnergyMilliPerKwh !== null && t.minTimeMilliPerMin !== null && " / "}
 											{t.minTimeMilliPerMin !== null && <>{formatPrice(t.minTimeMilliPerMin)}&nbsp;&euro;/min</>}
 										</td>
-										<td class="num">{t.stationCount}</td>
+										<td class="num">{t.stationCount || "—"}</td>
 									</tr>
 								))}
 							</tbody>

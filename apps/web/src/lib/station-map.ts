@@ -1,3 +1,4 @@
+import { locateStations } from "./cheapest";
 import type { NetworkPrice, ProductRow } from "./prices";
 export interface MapTariff {
   connector: string | null;
@@ -127,27 +128,15 @@ interface EvRow {
 // Only station-specific tariffs. Network minima never become station prices.
 // The database contains historical observations, not live outlet availability.
 export const EV_MAP_QUERY = `
-  WITH ranked AS (
-    SELECT t.*, ROW_NUMBER() OVER (
-      PARTITION BY t.network_id, t.station_id, t.current_type, t.connector, t.payment
-      ORDER BY t.observed_at DESC, t.id DESC
-    ) AS rn
-    FROM ev_tariffs t WHERE t.station_id IS NOT NULL
-  ), checked AS (
-    SELECT source_id, MAX(started_at) AS checked_at FROM scrape_runs
-    WHERE status IN ('ok', 'not_modified') GROUP BY source_id
-  )
   SELECT s.id, n.name AS network, s.name, s.address, s.city, s.lat, s.lon, s.last_seen_at,
          t.connector, t.power_max_kw, t.current_type, t.payment,
          t.energy_milli_per_kwh, t.time_milli_per_min, t.session_fee_milli, t.min_fee_milli,
          t.idle_fee_milli_per_min, t.idle_after_min, t.time_from, t.time_to, t.weekdays,
-         t.vat_included, t.observed_at, COALESCE(src.url, n.website) AS source_url, c.checked_at
+         t.vat_included, t.observed_at, COALESCE(t.source_url, n.website) AS source_url, t.checked_at
   FROM stations s
   JOIN networks n ON n.id = s.network_id
-  LEFT JOIN ranked t ON t.station_id = s.id AND t.network_id = s.network_id AND t.rn = 1
-  LEFT JOIN scrape_runs r ON r.id = t.run_id
-  LEFT JOIN sources src ON src.id = r.source_id
-  LEFT JOIN checked c ON c.source_id = src.id
+  JOIN current_source_runs active ON active.run_id = s.last_seen_run_id
+  LEFT JOIN current_ev_tariffs t ON t.station_id = s.id AND t.network_id = s.network_id
   WHERE s.country = 'LV' AND n.kinds LIKE '%ev%' AND s.lat IS NOT NULL AND s.lon IS NOT NULL
   ORDER BY n.name, s.id, t.current_type, t.power_max_kw
 `;
@@ -193,19 +182,16 @@ export function canonicalNetwork(value: string): string {
   return aliases[trimmed.toLocaleLowerCase("lv")] ?? trimmed;
 }
 
-/** Only join explicit Circle K Riga addresses; never apply a network minimum to all locations.
- * Other source address formats need their own parsing rules before they can be joined safely.
- */
+/** Map pins and trip calculations share exactly the same price associations. */
 export function attachFuelPrices(stations: MapStation[], products: ProductRow[]): MapStation[] {
-  const normalize = (value: string) => value.normalize("NFC").toLocaleLowerCase("lv").replace(/\s+/g, " ").trim();
-  return stations.map(station => {
-    if(station.kind !== "fuel" || canonicalNetwork(station.network) !== "Circle K") return station;
-    const parts = station.address.split(",").map(normalize);
-    if(parts.length !== 2 || parts[1] !== "rīga" || !parts[0]) return station;
-    const fuelPrices = products.flatMap(product => product.prices
-      .filter(price => price.networkId === "circlek" && price.scope === "cheapest_riga" &&
-        price.whereText?.split(",").some(address => normalize(address) === parts[0]))
-      .map(price => ({...price, product:product.product, label:product.label})));
-    return {...station, fuelPrices, products:[...new Set([...station.products,...fuelPrices.map(price => price.product)])]};
-  });
+  const result = stations.map(s => ({...s, fuelPrices: [] as NonNullable<MapStation["fuelPrices"]>}));
+  for (const {product, label, prices} of products) {
+    for (const price of prices) {
+      for (const station of locateStations(result, price, canonicalNetwork, product)) {
+        station.fuelPrices.push({...price, product, label});
+        if (!station.products.includes(product)) station.products = [...station.products, product];
+      }
+    }
+  }
+  return result;
 }

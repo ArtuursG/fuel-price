@@ -17,6 +17,8 @@ export interface BorderProductRow {
 	product: string;
 	label: string;
 	prices: Partial<Record<BorderCountry, number>>;
+	weekAgo: Partial<Record<BorderCountry, number>>;
+	monthAgo: Partial<Record<BorderCountry, number>>;
 }
 
 export interface BorderComparison {
@@ -34,33 +36,30 @@ interface BorderQueryRow {
 const PRODUCT_ORDER = ["P95", "DSL", "LPG"];
 const PRODUCT_LABELS: Record<string, string> = { P95: "Benzīns 95", DSL: "Dīzeļdegviela", LPG: "Gāze (LPG)" };
 
-// Only the latest known week - history of older weeks is not shown yet
-// (can be added later if a trend view is needed).
 const QUERY = `
-	SELECT week_monday, merchant, product, avg_price_milli
-	FROM official_weekly
-	WHERE week_monday = (SELECT MAX(week_monday) FROM official_weekly)
+	SELECT week_monday, merchant, product, avg_price_milli FROM official_weekly
+	WHERE week_monday >= date((SELECT MAX(week_monday) FROM official_weekly), '-28 days')
+	ORDER BY week_monday DESC
 `;
 
-export async function getBorderComparison(db: D1Database): Promise<BorderComparison> {
-	const { results } = await db.prepare(QUERY).all<BorderQueryRow>();
-	if (results.length === 0) {
-		return { weekMonday: null, rows: [] };
-	}
-
-	const byProduct = new Map<string, Partial<Record<BorderCountry, number>>>();
-	for (const row of results) {
-		const entry = byProduct.get(row.product) ?? {};
-		entry[row.merchant as BorderCountry] = row.avg_price_milli;
-		byProduct.set(row.product, entry);
-	}
-
-	return {
-		weekMonday: results[0].week_monday,
-		rows: PRODUCT_ORDER.filter((p) => byProduct.has(p)).map((product) => ({
-			product,
-			label: PRODUCT_LABELS[product] ?? product,
-			prices: byProduct.get(product) ?? {},
-		})),
+export function compareWeeks(results: BorderQueryRow[]): BorderComparison {
+	const weekMonday = results[0]?.week_monday ?? null;
+	if (!weekMonday) return {weekMonday, rows: []};
+	const pricesFor = (product: string, daysAgo: number) => {
+		const date = new Date(Date.parse(weekMonday) - daysAgo * 86400000).toISOString().slice(0,10);
+		const prices: BorderProductRow["prices"] = {};
+		for (const r of results) {
+			if (r.product === product && r.week_monday === date) prices[r.merchant as BorderCountry] = r.avg_price_milli;
+		}
+		return prices;
 	};
+	const rows = PRODUCT_ORDER.map(product => ({
+		product, label: PRODUCT_LABELS[product], prices: pricesFor(product, 0),
+		weekAgo: pricesFor(product, 7), monthAgo: pricesFor(product, 28),
+	})).filter(row => Object.keys(row.prices).length);
+	return {weekMonday, rows};
+}
+
+export async function getBorderComparison(db: D1Database): Promise<BorderComparison> {
+	return compareWeeks((await db.prepare(QUERY).all<BorderQueryRow>()).results);
 }

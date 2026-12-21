@@ -7,9 +7,8 @@
 // not match literally: postcodes and punctuation differ, and the OSM network
 // name can be different too ("Virši-A" vs "Virši").
 //
-// So a match requires both the house number and at least one shared street
-// word. The number alone would be too weak (every city has a "10"), and so
-// would the street word alone (one street can have several stations).
+// Require the entire street, number and town. Shared words and numbers
+// can match a completely different station in the same city.
 //
 // Where nothing matches, the station is NOT highlighted and the price ends up
 // in the `unlocated` list, so the page can say so plainly. A wrongly
@@ -50,13 +49,11 @@ export function addressTokens(value: string): Set<string> {
 }
 
 export function addressMatches(priceAddress: string, stationAddress: string): boolean {
-	const number = houseNumber(priceAddress);
-	if (!number || number !== houseNumber(stationAddress)) return false;
-	const stationWords = addressTokens(stationAddress);
-	for (const word of addressTokens(priceAddress)) {
-		if (stationWords.has(word)) return true;
-	}
-	return false;
+	const parts = (address: string) => address.split(",").map(normalizeAddress).filter(Boolean);
+	const a = parts(priceAddress);
+	const b = parts(stationAddress);
+	return a.length === 2 && b.length === 2 && !!houseNumber(a[0]) &&
+		a[0] === b[0] && a[1] === b[1];
 }
 
 /** The cheapest price per product. row.prices is sorted ascending (see getLatestFuelPrices). */
@@ -93,6 +90,7 @@ interface StationLike {
 	kind: "fuel" | "ev";
 	network: string;
 	address: string;
+	products?: string[];
 }
 
 // The cheapest price cannot always be tied to a station: a source may name
@@ -119,7 +117,7 @@ export function markCheapestStations(
 		if (!cheapestOverall) continue;
 
 		for (const [index, price] of row.prices.entries()) {
-			const matches = locateStations(stations, price, canonical);
+			const matches = locateStations(stations, price, canonical, row.product);
 			if (matches.length === 0) continue;
 
 			for (const station of matches) add(station.id, row.product);
@@ -139,23 +137,25 @@ export function markCheapestStations(
 	return { byStation, highlights };
 }
 
-function locateStations(
-	stations: StationLike[],
+export function locateStations<T extends StationLike>(
+	stations: T[],
 	price: NetworkPrice,
 	canonical: (name: string) => string,
-): StationLike[] {
+	product: string,
+): T[] {
 	const networkStations = stations.filter(
 		(station) => station.kind === "fuel" && canonical(station.network) === price.networkName,
 	);
 
-	// A network-wide price applies everywhere, so there is no address to match.
-	if (price.scope === "network") return networkStations;
-
+	// Only Virši explicitly quotes network-wide grades, and only sites
+	// independently tagged as selling that product are eligible.
+	if (price.scope === "network") {
+		return price.networkId === "virsi" ? networkStations.filter(s => s.products?.includes(product)) : [];
+	}
+	if (!["cheapest", "cheapest_riga"].includes(price.scope)) return [];
 	const places = parseFuelPlaces(price.networkId, price.whereText);
-	const addresses =
-		places.length > 0 ? places.map((place) => place.address) : price.whereText ? [price.whereText] : [];
-
-	return networkStations.filter((station) =>
-		Boolean(station.address) && addresses.some((address) => addressMatches(address, station.address)),
-	);
+	const addresses = places.length ? places.map(p =>
+		price.networkId === "circlek" && price.scope === "cheapest_riga" ? `${p.address}, Rīga` : p.address
+	) : [price.whereText ?? ""];
+	return networkStations.filter(station => addresses.some(a => addressMatches(a, station.address)));
 }

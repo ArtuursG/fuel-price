@@ -15,6 +15,8 @@ export interface SourceRow {
 	lastRunAt: string | null;
 	lastRunStatus: RunStatus | null;
 	lastRunItems: number | null;
+	lastSuccess: string | null;
+	freshnessHours: number;
 }
 
 interface SourceQueryRow {
@@ -28,10 +30,14 @@ interface SourceQueryRow {
 	last_run_at: string | null;
 	last_run_status: RunStatus | null;
 	last_run_items: number | null;
+	last_success: string | null;
+	freshness_hours: number;
 }
 
 const QUERY = `
-	SELECT s.id, s.network_id, n.name AS network_name, s.kind, s.url, s.status, s.attribution,
+	SELECT s.id, s.network_id, n.name AS network_name, s.kind, s.url, s.status, s.attribution, s.freshness_hours,
+	       (SELECT MAX(started_at) FROM scrape_runs WHERE source_id = s.id
+	         AND status IN ('ok','partial') AND items > 0) AS last_success,
 	       r.started_at AS last_run_at, r.status AS last_run_status, r.items AS last_run_items
 	FROM sources s
 	LEFT JOIN networks n ON n.id = s.network_id
@@ -56,6 +62,8 @@ export async function getSourceStatuses(db: D1Database): Promise<SourceRow[]> {
 		lastRunAt: row.last_run_at,
 		lastRunStatus: row.last_run_status,
 		lastRunItems: row.last_run_items,
+		lastSuccess: row.last_success,
+		freshnessHours: row.freshness_hours,
 	}));
 }
 

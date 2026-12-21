@@ -151,3 +151,12 @@ describe("darkVariant", () => {
 		expect(darkVariant("#2a78d6")).toBe("#2a78d6");
 	});
 });
+
+it("uses the Riga day and stops after the last confirmation", () => {
+	expect(dayKeys(1, new Date("2026-09-19T22:00:00Z"))).toEqual(["2026-09-20"]);
+	const [series] = buildDailySeries([
+		{networkId:"a",networkName:"A",localDate:DAYS[0],confirmedDate:DAYS[1],priceMilli:1567}
+	], DAYS);
+	expect(series.points).toEqual([1567,1567,null]);
+	expect(series.lastMilli).toBeNull();
+});

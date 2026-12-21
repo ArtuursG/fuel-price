@@ -5,6 +5,9 @@ import { getSourceStatuses, kindLabel, RUN_STATUS_LABELS, STATUS_LABELS } from "
 
 const sources = await getSourceStatuses(env.DB);
 
+const delayed = sources.filter(s => s.kind === "fuel" && s.status === "active" &&
+	(!s.lastSuccess || Date.now() - Date.parse(s.lastSuccess) > 60 * 60_000));
+
 function formatRunAt(iso: string | null): string {
 	if (!iso) return "vēl nav nolasīts";
 	return new Date(iso).toLocaleString("lv-LV", { timeZone: "Europe/Riga", dateStyle: "short", timeStyle: "short" });
@@ -18,6 +21,7 @@ function formatRunAt(iso: string | null): string {
 		rezultāts - arī tad, ja tas bijis neveiksmīgs.
 	</p>
 
+	{delayed.length > 0 && <p class="notice">Vairāk nekā stundu nav saņemtas cenas no šiem avotiem — {delayed.map(s => s.networkName).join(", ")}.</p>}
 	<div class="table-wrap">
 		<table>
 			<thead>
@@ -27,6 +31,7 @@ function formatRunAt(iso: string | null): string {
 					<th scope="col">Statuss</th>
 					<th scope="col">Pēdējais nolasījums</th>
 					<th scope="col">Rezultāts</th>
+					<th scope="col">Pēdējie dati</th>
 				</tr>
 			</thead>
 			<tbody>
@@ -44,6 +49,12 @@ function formatRunAt(iso: string | null): string {
 							) : (
 								<span class="table-dash">-</span>
 							)}
+							{source.lastRunItems !== null && ` · ierakstu skaits ${source.lastRunItems}`}
+						</td>
+						<td>{source.lastSuccess ? formatRunAt(source.lastSuccess) : "—"}
+							{source.status === "active" && source.lastSuccess &&
+								Date.now() - Date.parse(source.lastSuccess) > source.freshnessHours * 3600000 &&
+								<strong> · novecojuši</strong>}
 						</td>
 					</tr>
 				))}

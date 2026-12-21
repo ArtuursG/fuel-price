@@ -10,6 +10,7 @@ import type {GeoJSONSource, Map as MapLibreMap, Marker as MapLibreMarker} from "
 import type {FeatureCollection, Point} from "geojson";
 import {cheapestMatchingTariff, filterStations, euro, connectorLabel, routeUrl, wazeUrl, safeSourceUrl, tariffText, canonicalNetwork, type MapStation, type StationFilters} from "../lib/station-map";
 import {logoForNetworkName} from "../lib/logos";
+import {readPreferences, savePreferences, toggleFavourite} from "../lib/preferences";
 import {haversineKm} from "../lib/detour";
 
 declare const maplibregl: typeof import("maplibre-gl");
@@ -23,6 +24,8 @@ const cheapest = document.getElementById("station-cheapest") as unknown as HTMLS
 const product = input<HTMLSelectElement>("station-product");
 const connector = input<HTMLSelectElement>("station-connector");
 const power = input<HTMLSelectElement>("station-power");
+const favourites = input<HTMLSelectElement>("station-favourites");
+const prefs = readPreferences();
 const visibleOnly = input<HTMLInputElement>("visible-only");
 const list = input<HTMLDivElement>("station-list");
 const detail = input<HTMLDivElement>("station-detail");
@@ -194,6 +197,21 @@ function showStation(station: MapStation, move = true) {
   appendAll(detail, close, title);
   if (station.address) detail.appendChild(element("p", station.address, "station-address"));
   detail.appendChild(navButtons(station));
+  for (const [field, key, label] of [["stations",station.id,"stacija"],["networks",station.network,"tīkls"]] as const) {
+    const button = element("button", undefined, "button");
+    const display = () => {
+      button.textContent = (prefs[field].includes(key) ? "★ " : "☆ ") + label;
+      button.setAttribute("aria-pressed", String(prefs[field].includes(key)));
+    };
+    display();
+    button.onclick = () => {
+      prefs[field] = toggleFavourite(prefs[field], key);
+      if (!savePreferences(prefs)) message.textContent = "Pārlūks neļauj saglabāt izlasi.";
+      display();
+      applyFilters();
+    };
+    detail.appendChild(button);
+  }
   if (!station.tariffs.length && !station.fuelPrices?.length) detail.appendChild(element("p", "Cena nav pieejama", "missing-price"));
   const fuelPrices = station.fuelPrices ?? [];
   if(fuelPrices.length) {
@@ -305,7 +323,7 @@ function setFiltersOpen(open: boolean): void {
 }
 function renderFiltersCount(): void {
   if (!filtersCount) return;
-  const active = [kind.value, network.value, product.value, connector.value, Number(power.value) > 0 ? "1" : "", cheapest?.value ?? ""].filter(Boolean).length;
+  const active = [favourites.value, kind.value, network.value, product.value, connector.value, Number(power.value) > 0 ? "1" : "", cheapest?.value ?? ""].filter(Boolean).length;
   filtersCount.textContent = String(active);
   filtersCount.hidden = active === 0;
 }
@@ -354,7 +372,9 @@ function applyFilters() {
   renderFiltersCount();
   writeUrlFilters();
   const filters: StationFilters = {kind:kind.value,network:network.value,query:search.value,product:product.value,connector:connector.value,power:Number(power.value)};
-  filtered = filterStations(stations,filters); limit=50;
+  filtered = filterStations(stations,filters).filter(s =>
+    favourites.value === "station" ? prefs.stations.includes(s.id) :
+    favourites.value === "network" ? prefs.networks.includes(s.network) : true); limit=50;
   if (selectedId && !filtered.some((station) => station.id === selectedId)) {detail.hidden=true; selectedId=null;}
   if (mapReady && map) (map.getSource("stations") as GeoJSONSource).setData(geojson());
   renderList();
@@ -363,6 +383,7 @@ function applyFilters() {
 input<HTMLFormElement>("map-filters").addEventListener("submit", (event) => event.preventDefault());
 search.addEventListener("input",applyFilters);
 network.addEventListener("change",applyFilters);
+favourites.addEventListener("change",applyFilters);
 // Explains what exactly is highlighted: the network, the price and whether it really is the lowest.
 const highlightNotes: Record<string,{text:string;caveat:string|null}> =
   JSON.parse(document.getElementById("highlight-notes")?.textContent ?? "{}");

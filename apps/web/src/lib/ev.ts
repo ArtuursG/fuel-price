@@ -1,10 +1,5 @@
-// Summary of EV charging tariffs. A network can list HUNDREDS of stations
-// with the same or very similar price for one connector type (e.g. e-mobi
-// has one uniform price across the network), so the MVP page shows a summary
-// per (network, connector, current type), NOT every station separately - a
-// full station map was deliberately left out of phase 6 (see docs/PLAN.md
-// phase 5).
-
+// Current confirmed tiers by network and connector. A station may offer
+// several power levels or payment options but is only counted once.
 export interface EvTariffSummary {
 	networkId: string;
 	networkName: string;
@@ -38,27 +33,14 @@ export const CONNECTOR_LABELS: Record<string, string> = {
 	TYPE2: "Type 2",
 };
 
-// For each (network_id, station_id, current_type, connector, payment) "slot"
-// - the latest tariff (ADR-004 style change-only storage, see ingest
-// computeTariffHash) - then grouped by (network, connector, current type) to
-// get the cheapest known price and how many places offer it.
 const QUERY = `
-	WITH ranked AS (
-		SELECT *,
-			ROW_NUMBER() OVER (
-				PARTITION BY network_id, station_id, current_type, connector, payment
-				ORDER BY observed_at DESC
-			) AS rn
-		FROM ev_tariffs
-	)
 	SELECT r.network_id, n.name AS network_name, r.connector, r.current_type,
-	       COUNT(*) AS station_count,
+	       COUNT(DISTINCT r.station_id) AS station_count,
 	       MIN(r.energy_milli_per_kwh) AS min_energy_milli,
 	       MIN(r.time_milli_per_min) AS min_time_milli,
 	       AVG(r.power_max_kw) AS avg_power_kw
-	FROM ranked r
+	FROM current_ev_tariffs r
 	JOIN networks n ON n.id = r.network_id
-	WHERE r.rn = 1
 	GROUP BY r.network_id, r.connector, r.current_type
 	ORDER BY n.name, r.connector
 `;

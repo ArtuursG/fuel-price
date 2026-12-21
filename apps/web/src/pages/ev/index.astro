@@ -9,7 +9,7 @@ import { getSourceStatuses, STATUS_LABELS } from "../../lib/sources";
 const [tariffs, allSources] = await Promise.all([getEvTariffSummary(env.DB), getSourceStatuses(env.DB)]);
 
 // A network can already have real data from a DIFFERENT source than its own
-// (e.g. Elektrum Drive's tariffs come via emobi-ev, not elektrum-ev, which
+// (e.g. Elektrum Drive's tariffs come via nap-ev, not elektrum-ev, which
 // itself was never fetched) - exclude those so the page doesn't show a
 // network as both priced above and "still being investigated" below.
 const networksWithData = new Set(tariffs.map((t) => t.networkName));
@@ -60,7 +60,7 @@ const hasTimeTariffs = tariffs.some((t) => t.minEnergyMilliPerKwh === null && t.
 	<h1>EV uzlāde</h1>
 
 	{tariffs.length === 0 ? (
-		<p class="intro">Vēl nav datu - kolektors EV tarifus vēl nav nolasījis.</p>
+		<p class="intro">Nav aktuālu EV tarifu. <a href="/avoti/">Skatīt avotu statusu</a>.</p>
 	) : (
 		<>
 			<p class="intro">
@@ -102,7 +102,7 @@ const hasTimeTariffs = tariffs.some((t) => t.minEnergyMilliPerKwh === null && t.
 										{t.minEnergyMilliPerKwh !== null && t.minTimeMilliPerMin !== null && " / "}
 										{t.minTimeMilliPerMin !== null && <>{formatPrice(t.minTimeMilliPerMin)}&nbsp;&euro;/min</>}
 									</td>
-									<td class="num">{t.stationCount}</td>
+									<td class="num">{t.stationCount || "—"}</td>
 								</tr>
 							))}
 						</tbody>

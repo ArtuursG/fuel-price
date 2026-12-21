@@ -1,0 +1,165 @@
+---
+import type { ProductRow } from "../lib/prices";
+interface Props { products: ProductRow[] }
+const { products } = Astro.props;
+const networks = new Map(products.flatMap(row => row.prices.map(p => [p.networkId, p.networkName] as const)));
+---
+<details id="manas-cenas" hidden>
+	<summary>Manas cenas · kartes, izlase un paziņojumi</summary>
+	<div class="personal-controls">
+		<label class="field">Degviela<select id="my-fuel" data-remember="product">
+			{products.map(p => <option value={p.product}>{p.label}</option>)}
+		</select></label>
+		<label class="field">Mērķa cena (€/l)<input type="number" id="my-target" min="0.001" max="10" step=".001" placeholder="Piemēram, 1,550" /></label>
+		<label><input type="checkbox" id="my-only" /> Tikai mani tīkli</label>
+	</div>
+	<p id="my-result" aria-live="polite"></p>
+	<div class="personal-grid">
+		{[...networks].map(([id, name]) =>
+			<div class="personal-card" data-id={id} data-name={name}>
+				<label><input type="checkbox" class="my-star" /> {name}</label>
+				<strong class="my-price"></strong>
+				<label class="field">Kartes atlaide (centi/l)
+					<input type="number" min="0" max="99.9" step="0.1" class="my-discount" placeholder="0" />
+				</label>
+			</div>)}
+	</div>
+	<p class="note">Atlaidi norādi katrai degvielai atsevišķi. To ņem vērā arī <a href="/kalkulators/">kalkulators</a> un <a href="/pabraukt/">tuvāko staciju meklētājs</a>. Iestatījumi glabājas šajā pārlūkā.</p>
+	<button type="button" class="button" id="my-notify">Ieslēgt paziņojumus</button>
+	<p class="note" id="my-status" role="status"></p>
+	<p class="note">Cenas pārbauda, atverot sākumlapu, un ik pēc 15 minūtēm, kamēr tā redzama. Paziņojumu nosūta vienreiz, kad cena sasniedz mērķi vai nokrīt zem tā.</p>
+</details>
+<script>
+	import { personalOffers, readPreferences, savePreferences, toggleFavourite, effectivePrice, type Offer } from "../lib/preferences";
+	import { formatPrice } from "../lib/prices";
+	import { rememberFields } from "../scripts/remember-fields";
+	const panel = document.querySelector<HTMLDetailsElement>("#manas-cenas");
+	if (panel) {
+		const el = <T,>(id: string) => document.getElementById(id) as unknown as T;
+		const fuel = el<HTMLSelectElement>("my-fuel");
+		const target = el<HTMLInputElement>("my-target");
+		const only = el<HTMLInputElement>("my-only");
+		const notify = el<HTMLButtonElement>("my-notify");
+		const status = el<HTMLElement>("my-status");
+		const result = el<HTMLElement>("my-result");
+		const cards = Array.from(panel.querySelectorAll<HTMLElement>(".personal-card"));
+		const prefs = readPreferences();
+		type Row = {product:string; label:string; prices:Offer[]};
+		let rows: Row[] = [];
+		rememberFields();
+		panel.hidden = false;
+		const openHash = () => { if (location.hash === "#manas-cenas") panel.open = true; };
+		openHash();
+		window.addEventListener("hashchange", openHash);
+		function showInputs() {
+			only.checked = prefs.favouritesOnly;
+			target.value = prefs.targets[fuel.value] ? (prefs.targets[fuel.value] / 1000).toFixed(3) : "";
+			for (const card of cards) {
+				const discount = prefs.discounts[`${fuel.value}:${card.dataset.id}`];
+				card.querySelector<HTMLInputElement>(".my-discount")!.value = discount ? String(discount / 10) : "";
+				card.querySelector<HTMLInputElement>(".my-star")!.checked = prefs.networks.includes(card.dataset.name!);
+			}
+			notify.textContent = prefs.notify ? "Izslēgt paziņojumus" : "Ieslēgt paziņojumus";
+		}
+		function render() {
+			const offers = rows.find(row => row.product === fuel.value)?.prices ?? [];
+			const best = personalOffers(offers, fuel.value, prefs)[0];
+			const limit = prefs.targets[fuel.value];
+			for (const card of cards) {
+				const offer = offers.find(o => o.networkId === card.dataset.id);
+				const included = !only.checked || prefs.networks.includes(card.dataset.name!);
+				const price = offer && included ? effectivePrice(offer, fuel.value, prefs) : null;
+				card.querySelector<HTMLElement>(".my-price")!.textContent = price ? `${formatPrice(price)} €/l` : "—";
+				card.toggleAttribute("data-best", !!best && price === best.priceMilli);
+			}
+			result.textContent = best ? `${best.networkName} · ${formatPrice(best.priceMilli)} €/l${limit ? (best.priceMilli <= limit ? " · Mērķis sasniegts" : " · Virs mērķa cenas") : ""}` : "Atlasē nav aktuālu cenu.";
+		}
+		function save() {
+			if (!savePreferences(prefs)) status.textContent = "Pārlūks neļauj saglabāt iestatījumus.";
+			render();
+		}
+		for (const card of cards) {
+			card.querySelector(".my-star")!.addEventListener("change", () => {
+				prefs.networks = toggleFavourite(prefs.networks, card.dataset.name!);
+				save();
+			});
+			const discount = card.querySelector<HTMLInputElement>(".my-discount")!;
+			discount.addEventListener("input", () => {
+				if (!discount.validity.valid) return;
+				prefs.discounts[`${fuel.value}:${card.dataset.id}`] = Math.round(Number(discount.value) * 10);
+				save();
+			});
+		}
+		only.onchange = () => { prefs.favouritesOnly = only.checked; save(); };
+		fuel.onchange = () => { showInputs(); render(); };
+		target.onchange = () => {
+			if (!target.validity.valid) return;
+			prefs.targets[fuel.value] = Math.round(Number(target.value) * 1000);
+			save();
+			void refresh();
+		};
+		async function checkAlerts() {
+			if (!prefs.notify || !("Notification" in window) || Notification.permission !== "granted") return;
+			for (const row of rows) {
+				const limit = prefs.targets[row.product];
+				const best = personalOffers(row.prices, row.product, prefs)[0];
+				if (!limit || !best) continue;
+				const key = "fuel-alert:" + row.product;
+				if (best.priceMilli > limit) { localStorage.removeItem(key); continue; }
+				if (localStorage.getItem(key) === String(limit)) continue;
+				const title = `${row.label} · ${formatPrice(best.priceMilli)} €/l`;
+				const options = {body: best.networkName, tag: key};
+				const sw = "serviceWorker" in navigator ? await navigator.serviceWorker.getRegistration() : undefined;
+				if (sw?.active) await sw.showNotification(title, options);
+				else new Notification(title, options);
+				localStorage.setItem(key, String(limit));
+			}
+		}
+		async function refresh() {
+			if (document.hidden) return;
+			try {
+				const response = await fetch("/prices.json", {cache:"no-store"});
+				if (!response.ok) throw new Error();
+				rows = await response.json();
+			} catch {
+				rows = [];
+				render();
+				result.textContent = "Cenas pašlaik nevar pārbaudīt.";
+				return;
+			}
+			render();
+			try { await checkAlerts(); } catch { status.textContent = "Paziņojumus neizdevās parādīt. Mērķa cenu vari pārbaudīt šeit."; }
+		}
+		notify.onclick = async () => {
+			if (prefs.notify) prefs.notify = false;
+			else {
+				try { prefs.notify = "Notification" in window && await Notification.requestPermission() === "granted"; }
+				catch { prefs.notify = false; }
+				if (!prefs.notify) {
+					status.textContent = "Pārlūks neatļauj paziņojumus. Mērķa cenu vari pārbaudīt šeit.";
+					return;
+				}
+			}
+			status.textContent = prefs.notify ? "Paziņojumi ieslēgti." : "Paziņojumi izslēgti.";
+			showInputs();
+			save();
+			void refresh();
+		};
+		showInputs();
+		panel.addEventListener("toggle", () => { if (panel.open) void refresh(); });
+		const poll = () => { if (panel.open || prefs.notify) void refresh(); };
+		document.addEventListener("visibilitychange", poll);
+		setInterval(poll, 900000);
+		if (prefs.notify) void refresh();
+	}
+</script>
+<style>
+	details { margin: 0 0 1.75rem; border: 1px solid var(--color-border); border-radius: var(--radius); padding:.9rem 1rem; }
+	summary { font-weight:600; color:var(--color-pylon); cursor:pointer; }
+	.personal-controls {display:flex; gap:1rem; flex-wrap:wrap; align-items:center; margin-top:1rem;}
+	.personal-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr));gap:.75rem}
+	.personal-card {display:grid;gap:.45rem;padding:.8rem;background:var(--color-surface);border:1px solid var(--color-border);border-radius:var(--radius)}
+	.personal-card[data-best] {border-color:var(--color-cheapest-border);background:var(--color-cheapest-bg)}
+	.my-price {font-size:1.25rem;font-variant-numeric:tabular-nums}
+	#my-result {font-weight:600;margin:1rem 0}
+</style>
