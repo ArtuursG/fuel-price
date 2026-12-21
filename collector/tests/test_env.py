@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import collector.core.env as env_module
 from collector.core.env import load_dev_vars
 
@@ -22,7 +24,7 @@ def test_looks_in_the_collector_directory_as_well_as_the_repo_root():
     # root holds the shared file next to .dev.vars.example. Both must work.
     candidates = [p.parent.name for p in env_module._candidate_paths()]
     assert candidates[0] == "collector"
-    assert candidates[1] == "fuel-price"
+    assert env_module._candidate_paths()[1].parent == Path(__file__).resolve().parents[2]
 
 
 def test_real_environment_wins_over_the_file(tmp_path, monkeypatch):

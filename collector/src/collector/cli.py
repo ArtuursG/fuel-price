@@ -132,7 +132,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
             continue
 
         report, prices = run_fuel_source(source)
-        if report.status in ("error", "blocked"):
+        if report.status in ("error", "blocked", "partial"):
             exit_code = 1
             detail = f"HTTP {report.http_status}" if report.http_status else "bez HTTP atbildes"
             _report_failure(
@@ -238,7 +238,7 @@ def _cmd_official_weekly(args: argparse.Namespace) -> int:
     finally:
         client.close()
 
-    exit_code = 1 if report.status in ("error", "blocked") else 0
+    exit_code = 1 if report.status in ("error", "blocked", "partial") else 0
     batch = IngestBatch(run=report, fuel=[], ev=[], official_weekly=prices)
 
     if args.dry_run:
@@ -307,7 +307,7 @@ def _cmd_emobi_ev(args: argparse.Namespace) -> int:
     finally:
         client.close()
 
-    exit_code = 1 if report.status in ("error", "blocked") else 0
+    exit_code = 1 if report.status in ("error", "blocked", "partial") else 0
     batch = IngestBatch(run=report, fuel=[], ev=tariffs, stations=stations)
 
     if args.dry_run:
@@ -375,7 +375,7 @@ def _cmd_ignitis_ev(args: argparse.Namespace) -> int:
     finally:
         client.close()
 
-    exit_code = 1 if report.status in ("error", "blocked") else 0
+    exit_code = 1 if report.status in ("error", "blocked", "partial") else 0
     batch = IngestBatch(run=report, fuel=[], ev=tariffs, stations=stations)
 
     if args.dry_run:
@@ -443,7 +443,7 @@ def _cmd_eleport_ev(args: argparse.Namespace) -> int:
     finally:
         client.close()
 
-    exit_code = 1 if report.status in ("error", "blocked") else 0
+    exit_code = 1 if report.status in ("error", "blocked", "partial") else 0
     batch = IngestBatch(run=report, fuel=[], ev=tariffs)
 
     if args.dry_run:
@@ -511,7 +511,7 @@ def _cmd_virsi_ev(args: argparse.Namespace) -> int:
     finally:
         client.close()
 
-    exit_code = 1 if report.status in ("error", "blocked") else 0
+    exit_code = 1 if report.status in ("error", "blocked", "partial") else 0
     batch = IngestBatch(run=report, fuel=[], ev=tariffs)
 
     if args.dry_run:
@@ -609,7 +609,7 @@ def _cmd_nap_ev(args: argparse.Namespace) -> int:
     finally:
         client.close()
 
-    exit_code = 1 if report.status in ("error", "blocked") else 0
+    exit_code = 1 if report.status in ("error", "blocked", "partial") else 0
     batch = IngestBatch(run=report, fuel=[], ev=tariffs, stations=stations)
 
     if args.dry_run:

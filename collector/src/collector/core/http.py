@@ -10,9 +10,7 @@ import time
 
 import httpx
 
-# TODO(before launch): replace with the real domain and contact once chosen
-# (letadegviela.lv is only a working placeholder for now, see docs/IZPETE.md 11).
-DEFAULT_USER_AGENT = "fuel-price-lv/0.1 (+https://letadegviela.lv; contact: TODO)"
+DEFAULT_USER_AGENT = "fuel-price-lv/0.2 (+https://github.com/ArtuursG/fuel-price)"
 DEFAULT_TIMEOUT = 20.0
 MAX_RETRIES = 2
 

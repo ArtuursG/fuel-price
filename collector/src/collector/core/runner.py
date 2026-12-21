@@ -140,18 +140,35 @@ def run_fuel_source(
                 continue
             valid_prices.append(price)
 
-        status = "ok" if valid_prices else "partial"
+        missing = {"P95", "DSL"} - {p.product for p in valid_prices}
+        issue = None
+        if not valid_prices:
+            issue = "Nav nolasīta neviena derīga cena. Pārbaudi avota lapas struktūru."
+        elif source.network_id in {"viada", "virsi", "circlek", "straujupite"} and missing:
+            issue = f"Trūkst cenu: {', '.join(sorted(missing))}"
+        elif len(valid_prices) != len(raw_prices):
+            issue = "Daļa cenu ārpus pieļaujamā diapazona."
+        status = "partial" if issue else "ok"
         report = RunReport(
             source_id=source.source_id,
             started_at=started_at,
             finished_at=_now(),
             status=status,
+            error=issue,
             http_status=response.status_code,
             items=len(valid_prices),
             content_sha256=content_sha256,
             parser_version=source.parser_version,
         )
         return report, valid_prices
+    except ValueError as exc:
+        return RunReport(
+            source_id=source.source_id,
+            started_at=started_at,
+            finished_at=_now(),
+            status="error",
+            error=f"Neizdevās nolasīt cenu: {exc}",
+        ), []
     except httpx.TransportError as exc:
         # A source that cannot be reached (connect timeout, DNS, reset) is an
         # error for that source alone. Raising here used to abort `run --all`,

@@ -3,8 +3,8 @@ import { app } from "./index";
 import { computeSignature } from "./ingest-logic";
 
 // These cover everything reachable BEFORE the route touches c.env.DB, using
-// a fake env (no real D1 needed). The D1 read/write path itself is not
-// tested here -- see the note at the top of src/index.ts for why.
+// a fake env (no real D1 needed). The D1 read/write path is exercised separately
+// in snapshots.test.mjs.
 
 describe("GET /", () => {
 	it("reports ok", async () => {

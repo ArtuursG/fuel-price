@@ -1,23 +1,8 @@
 """Parser for viada-fuel-web (docs/sources.yaml). Pure function: HTML in,
 FuelPrice records out.
 
-Page structure (confirmed 2026-09-19, see tests/fixtures/viada-fuel-web/):
-a single price table, one row per product: <td><img src=".../FILENAME.png">
-</td><td>"X.XXX EUR"</td><td>comma-separated station names + addresses</td>.
-Product type has no alt text or visible label anywhere on the page --
-identified purely by image filename (see PRODUCT_MAP). Price uses a PERIOD
-as decimal separator. The "Cenas spēkā no" date is split across two adjacent
-<strong> tags ("18.09" + ".2026.") that only read correctly when
-concatenated with no separator.
-
-"petrol_95ectoplus_new.png" is deliberately left OUT of PRODUCT_MAP: earlier
-research guessed it also means P98, but the live page shows it priced
-differently from "petrol_98_new.png" in the same snapshot (confirmed
-2026-09-19, no legend/alt text anywhere to verify either guess). Our storage
-model keys the latest price by (network_id, scope, product) -- two distinct
-real prices sharing one product code would collide and flip unpredictably
-between runs. Skipping it (logged as unknown, like any unrecognised product)
-is safer than guessing wrong; revisit if Viada ever adds a legend.
+Current markup uses visible labels. Keep the legacy image table for older snapshots.
+95 Multi FX plus is a separate grade and must never overwrite regular P95.
 """
 
 from __future__ import annotations
@@ -59,7 +44,7 @@ def _parse_price_milli(text: str) -> int:
 
 
 def extract_valid_from(soup: BeautifulSoup) -> str | None:
-    for p in soup.find_all("p"):
+    for p in soup.find_all(["p", "span"]):
         match = _VALID_FROM_RE.search(p.get_text())
         if match:
             day, month, year = match.groups()
@@ -71,6 +56,43 @@ def parse(html: str) -> list[FuelPrice]:
     soup = BeautifulSoup(html, "html.parser")
     valid_from = extract_valid_from(soup)
     prices: list[FuelPrice] = []
+
+    rows = soup.select(".fuel-table__row")
+    labels = {
+        "95 Multi FX": "P95",
+        "98 Multi FX": "P98",
+        "D": "DSL",
+        "D Multi FX": "DSL_PLUS",
+        "Gāze": "LPG",
+        "E85": "E85",
+    }
+    for row in rows:
+        label = row.select_one(".fuel-table__fuel span")
+        amount = row.select_one(".fuel-table__price")
+        if not label or not amount:
+            continue
+        product = labels.get(_clean_text(label.get_text(" ")))
+        if not product:
+            continue
+        places = []
+        for station in row.select(".fuel-table__stations li"):
+            address = station.select_one(".fuel-table__address")
+            name = station.select_one(".fuel-table__station")
+            if address:
+                prefix = _clean_text(name.get_text(" ")) if name else "DUS"
+                places.append(f"{prefix}: {_clean_text(address.get_text(' '))}")
+        prices.append(
+            FuelPrice(
+                network_id=NETWORK_ID,
+                scope="cheapest",
+                product=product,
+                price_milli=_parse_price_milli(_clean_text(amount.get_text(" "))),
+                where_text=", ".join(places) or None,
+                valid_from=valid_from,
+            )
+        )
+    if rows:
+        return prices
 
     for row in soup.find_all("tr"):
         cells = row.find_all("td")

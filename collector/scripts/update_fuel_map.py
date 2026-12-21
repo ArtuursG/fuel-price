@@ -4,6 +4,7 @@ Run from the repository root with: uv run --project collector python
 collector/scripts/update_fuel_map.py. The previous file survives any fetch error.
 """
 
+import argparse
 import json
 import math
 from datetime import UTC, datetime
@@ -63,16 +64,49 @@ def normalize(data):
     return stations
 
 
+def from_extract(path):
+    """Read an OSM country extract when Overpass is unavailable."""
+    import osmium
+
+    tags = osmium.filter.TagFilter(("amenity", "fuel"))
+    reader = osmium.FileProcessor(str(path)).with_locations().with_filter(tags)
+    elements = []
+    for item in reader:
+        if item.is_node():
+            lat, lon = item.location.lat, item.location.lon
+        elif item.is_way() and item.nodes:
+            points = [(n.lat, n.lon) for n in item.nodes]
+            lat, lon = (round((min(axis) + max(axis)) / 2, 7) for axis in zip(*points, strict=True))
+        else:
+            continue
+        elements.append(
+            {
+                "type": "node" if item.is_node() else "way",
+                "id": item.id,
+                "lat": lat,
+                "lon": lon,
+                "tags": dict(item.tags),
+            }
+        )
+    timestamp = reader.header.get("osmosis_replication_timestamp")
+    return {"elements": elements, "osm3s": {"timestamp_osm_base": timestamp}}
+
+
 def main():
-    request = Request(
-        URL,
-        data=urlencode({"data": QUERY}).encode(),
-        headers={
-            "User-Agent": "fuel-price/0.1 (+https://github.com/ArtuursG/fuel-price)",
-        },
-    )
-    with urlopen(request, timeout=85) as response:
-        data = json.load(response)
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--pbf", type=Path, help="Local Geofabrik Latvia .osm.pbf file")
+    args = parser.parse_args()
+    source = URL
+    if args.pbf:
+        source = "https://download.geofabrik.de/europe/latvia.html"
+        data = from_extract(args.pbf)
+    else:
+        request = Request(
+            URL + "?" + urlencode({"data": QUERY}),
+            headers={"User-Agent": "fuel-price/0.1 (+https://github.com/ArtuursG/fuel-price)"},
+        )
+        with urlopen(request, timeout=85) as response:
+            data = json.load(response)
     if data.get("remark"):
         raise RuntimeError(f"Overpass returned an incomplete result: {data['remark']}")
     stations = normalize(data)
@@ -81,12 +115,18 @@ def main():
     payload = {
         "attribution": "© OpenStreetMap contributors",
         "license": "https://opendatacommons.org/licenses/odbl/1-0/",
-        "source": URL,
+        "source": source,
         "fetchedAt": datetime.now(UTC).isoformat(),
         "dataAsOf": data.get("osm3s", {}).get("timestamp_osm_base"),
         "stations": sorted(stations, key=lambda station: station["id"]),
     }
     target = Path(__file__).resolve().parents[2] / "apps/web/public/data/fuel-stations.json"
+    if target.exists():
+        previous = json.loads(target.read_text(encoding="utf-8"))
+        if len(stations) < 0.9 * len(previous["stations"]):
+            raise RuntimeError("Station count dropped by more than 10%, keeping previous file")
+        if (previous.get("dataAsOf") or "") > (payload["dataAsOf"] or ""):
+            raise RuntimeError("Stale Overpass snapshot, keeping previous file")
     target.parent.mkdir(parents=True, exist_ok=True)
     temporary = target.with_suffix(".json.tmp")
     temporary.write_text(

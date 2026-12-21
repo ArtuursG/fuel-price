@@ -116,3 +116,15 @@ def test_unreachable_ingest_does_not_stop_other_sources(capsys, monkeypatch):
     out = capsys.readouterr().out
     assert out.count("::error title=") == len(list_sources())
     assert "ingest nav sasniedzams" in out
+
+
+def test_empty_prices_are_visible_and_later_sources_still_run(capsys, monkeypatch):
+    def partial(source):
+        report, prices = _fake_error_run(source)
+        return report.model_copy(update={"status": "partial", "http_status": 200}), prices
+
+    monkeypatch.setattr("collector.cli.run_fuel_source", partial)
+    assert main(["run", "--all", "--dry-run"]) == 1
+    errors = capsys.readouterr().err
+    assert "circlek-fuel-web: partial" in errors
+    assert "virsi-fuel-web: partial" in errors

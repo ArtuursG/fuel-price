@@ -43,7 +43,7 @@ register(
         network_id=viada.NETWORK_ID,
         url="https://www.viada.lv/zemakas-degvielas-cenas/",
         parser=viada.parse,
-        parser_version="viada@1",
+        parser_version="viada@2",
     )
 )
 

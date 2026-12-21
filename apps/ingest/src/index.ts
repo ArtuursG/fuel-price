@@ -21,16 +21,6 @@ export const app = new Hono<{ Bindings: Bindings }>();
 
 app.get("/", (c) => c.json({ ok: true, service: "fuel-price-ingest" }));
 
-// NOTE ON TEST COVERAGE: the logic this route calls (signature verification,
-// timestamp freshness, zod validation, the price-change decision) is unit
-// tested in ingest-logic.test.ts, which runs everywhere including locally.
-// This route handler's own D1 reads/writes are NOT locally testable on this
-// machine -- @cloudflare/vitest-pool-workers and `wrangler dev` both need
-// the `workerd` binary, which is blocked here by a Windows Application
-// Control policy (see docs/DECISIONS.md ADR-008, kept locally). The SQL below
-// has been reasoned through carefully and matches db/migrations/0001_init.sql,
-// but real verification needs either a machine without that block, or a
-// live deploy.
 app.post("/ingest", async (c) => {
 	const timestamp = c.req.header("X-Cenas-Timestamp");
 	const signature = c.req.header("X-Cenas-Signature");
@@ -73,6 +63,8 @@ app.post("/ingest", async (c) => {
 		}
 	}
 
+	// Do not mark a run successful (or a retry idempotent) until its last
+	// D1 batch has committed. A failed import stays visible on /avoti/.
 	const runInsert = await c.env.DB.prepare(
 		`INSERT INTO scrape_runs
 			(source_id, started_at, finished_at, status, http_status, items, content_sha256, parser_version, error)
@@ -82,12 +74,12 @@ app.post("/ingest", async (c) => {
 			batch.run.source_id,
 			batch.run.started_at,
 			batch.run.finished_at ?? null,
-			batch.run.status,
+			"error",
 			batch.run.http_status ?? null,
 			batch.run.items,
-			batch.run.content_sha256 ?? null,
+			null,
 			batch.run.parser_version ?? null,
-			batch.run.error ?? null,
+			"Incomplete import",
 		)
 		.run();
 	const runId = runInsert.meta.last_row_id;
@@ -113,8 +105,8 @@ app.post("/ingest", async (c) => {
 			if (last) {
 				writes.push(
 					c.env.DB.prepare(
-						"UPDATE fuel_prices SET confirmed_at = ?, confirmed_valid_from = ? WHERE id = ?",
-					).bind(observedAt, price.valid_from ?? null, last.id),
+						"UPDATE fuel_prices SET confirmed_at = ?, confirmed_valid_from = ?, where_text = ?, confirmed_run_id = ? WHERE id = ?",
+					).bind(observedAt, price.valid_from ?? null, price.where_text ?? null, runId, last.id),
 				);
 			}
 			continue;
@@ -125,8 +117,8 @@ app.post("/ingest", async (c) => {
 			c.env.DB.prepare(
 				`INSERT INTO fuel_prices
 					(network_id, scope, station_id, product, price_milli, where_text, valid_from, observed_at, local_date, run_id, flags,
-					 confirmed_at, confirmed_valid_from)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+					 confirmed_at, confirmed_valid_from, confirmed_run_id)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			).bind(
 				price.network_id,
 				price.scope,
@@ -141,6 +133,7 @@ app.post("/ingest", async (c) => {
 				decision.flags,
 				observedAt,
 				price.valid_from ?? null,
+				runId,
 			),
 		);
 	}
@@ -161,8 +154,8 @@ app.post("/ingest", async (c) => {
 		writes.push(
 			c.env.DB.prepare(
 				`INSERT INTO stations
-					(id, network_id, country, name, address, city, municipality, lat, lon, osm_id, first_seen_at, last_seen_at)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+					(id, network_id, country, name, address, city, municipality, lat, lon, osm_id, first_seen_at, last_seen_at, last_seen_run_id)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 				 ON CONFLICT (id) DO UPDATE SET
 					name = excluded.name,
 					address = excluded.address,
@@ -171,7 +164,9 @@ app.post("/ingest", async (c) => {
 					lat = excluded.lat,
 					lon = excluded.lon,
 					osm_id = excluded.osm_id,
-					last_seen_at = excluded.last_seen_at`,
+					last_seen_at = excluded.last_seen_at,
+					last_seen_run_id = excluded.last_seen_run_id,
+					network_id = excluded.network_id`,
 			).bind(
 				station.id,
 				station.network_id,
@@ -185,54 +180,41 @@ app.post("/ingest", async (c) => {
 				station.osm_id ?? null,
 				observedAt,
 				observedAt,
+				runId,
 			),
 		);
 	}
 
-	// EV tariffs: change-only storage like fuel_prices (ADR-004), but the
-	// "did this change" comparison is a content hash over the price-defining
-	// fields (see computeTariffHash) rather than a single number. The
-	// (network_id, station_id, current_type, connector, payment) tuple below
-	// is a tariff "slot" -- what a price applies to.
-	//
-	// This reads the latest hash per slot with ONE bulk query instead of one
-	// SELECT per tariff: a single EV source (e-mobi) can carry 1000+ tariffs
-	// per batch, and D1 queries via the binding count against the Workers
-	// per-request subrequest budget -- one per tariff would either blow past
-	// that budget outright or burn through the D1 free-tier daily row-read
-	// cap for no reason, since almost every run changes nothing.
-	const evNetworkIds = [...new Set(batch.ev.map((t) => t.network_id))];
-	const lastTariffHashes = new Map<string, string>();
-	if (evNetworkIds.length > 0) {
-		const placeholders = evNetworkIds.map(() => "?").join(", ");
+	// A site can have many prices for the same connector, e.g. multiple
+	// power tiers. Reuse an identical offer from the previous snapshot only.
+	const lastTariffHashes = new Map<string, { id: number; hash: string }>();
+	const confirmedIds: number[] = [];
+	if (batch.ev.length > 0) {
 		const { results } = await c.env.DB.prepare(
-			`WITH ranked AS (
-				SELECT network_id, station_id, current_type, connector, payment, tariff_hash,
-				       ROW_NUMBER() OVER (
-				           PARTITION BY network_id, station_id, current_type, connector, payment
-				           ORDER BY observed_at DESC
-				       ) AS rn
-				FROM ev_tariffs
-				WHERE network_id IN (${placeholders})
-			)
-			SELECT network_id, station_id, current_type, connector, payment, tariff_hash
-			FROM ranked WHERE rn = 1`,
+			`SELECT id, network_id, station_id, current_type, connector, payment, tariff_hash
+			 FROM ev_tariffs WHERE COALESCE(confirmed_run_id, run_id) = (
+				SELECT id FROM scrape_runs
+				WHERE source_id = ? AND status IN ('ok','partial') AND items > 0
+				ORDER BY started_at DESC, id DESC LIMIT 1
+			 )`,
 		)
-			.bind(...evNetworkIds)
+			.bind(batch.run.source_id)
 			.all<{
 				network_id: string;
 				station_id: string | null;
 				current_type: string;
 				connector: string | null;
 				payment: string;
+				id: number;
 				tariff_hash: string;
 			}>();
 		for (const row of results) {
-			const key = JSON.stringify([row.network_id, row.station_id, row.current_type, row.connector, row.payment]);
-			lastTariffHashes.set(key, row.tariff_hash);
+			const key = JSON.stringify([row.network_id, row.station_id, row.current_type, row.connector, row.payment, row.tariff_hash]);
+			lastTariffHashes.set(key, { id: row.id, hash: row.tariff_hash });
 		}
 	}
 
+	const seen = new Set<string>();
 	let evTariffsChanged = 0;
 	for (const tariff of batch.ev) {
 		const hash = await computeTariffHash(tariff);
@@ -242,10 +224,17 @@ app.post("/ingest", async (c) => {
 			tariff.current_type,
 			tariff.connector ?? null,
 			tariff.payment,
+			hash,
 		]);
+		if (seen.has(key)) continue;
+		seen.add(key);
 
-		const decision = decideTariffUpdate(lastTariffHashes.get(key) ?? null, hash);
-		if (decision.action === "no_change") continue;
+		const last = lastTariffHashes.get(key);
+		const decision = decideTariffUpdate(last?.hash ?? null, hash);
+		if (last && decision.action === "no_change") {
+			confirmedIds.push(last.id);
+			continue;
+		}
 		evTariffsChanged++;
 
 		writes.push(
@@ -281,6 +270,17 @@ app.post("/ingest", async (c) => {
 		);
 	}
 
+	// Only confirm the slots actually present in this source's new snapshot.
+	if (confirmedIds.length) {
+		writes.push(c.env.DB.prepare(
+			"UPDATE ev_tariffs SET confirmed_run_id = ? WHERE id IN (SELECT value FROM json_each(?))",
+		).bind(runId, JSON.stringify(confirmedIds)));
+	}
+
+	writes.push(c.env.DB.prepare(
+		"UPDATE scrape_runs SET status = ?, content_sha256 = ?, error = ? WHERE id = ?",
+	).bind(batch.run.status, batch.run.content_sha256 ?? null, batch.run.error ?? null, runId));
+
 	// D1 caps a single batch() call at 1000 statements (e.g. a first-ever
 	// e-mobi run can queue 1000+ new ev_tariffs rows alongside station
 	// upserts) -- chunk to stay under that regardless of source size.
@@ -303,6 +303,8 @@ export default {
 	fetch: app.fetch,
 	// Cron Trigger (wrangler.toml): start the GitHub collection run on time.
 	scheduled(controller, env, ctx) {
-		ctx.waitUntil(triggerCollect(controller.scheduledTime, env.GITHUB_DISPATCH_TOKEN));
+		ctx.waitUntil(triggerCollect(controller.scheduledTime, env.GITHUB_DISPATCH_TOKEN).then((status) => {
+			if (status !== "triggered") throw new Error(`Collect dispatch: ${status}`);
+		}));
 	},
 } satisfies ExportedHandler<Bindings>;
